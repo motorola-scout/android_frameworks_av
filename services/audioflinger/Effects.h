@@ -293,6 +293,8 @@ private:
     bool     mIsOutput;             // direction of the AF thread
 
     bool    mSupportsFloat;         // effect supports float processing
+    bool    mHasConfiguredConfig = false;
+    effect_config_t mLastConfiguredConfig{};
     sp<EffectBufferHalInterface> mInConversionBuffer;  // Buffers for HAL conversion if needed.
     sp<EffectBufferHalInterface> mOutConversionBuffer;
     uint32_t mInChannelCountRequested;

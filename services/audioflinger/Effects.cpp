@@ -916,6 +916,36 @@ status_t EffectModule::configure_l()
           callback->chain().promote().get(), mConfig.inputCfg.buffer.raw,
           mConfig.inputCfg.buffer.frameCount);
 
+    // Avoid reconfiguring Dolby DAP (libswdap.so) when moving between compatible stereo mixers:
+    // removeEffect_l() issues EFFECT_CMD_DISABLE (starting an asynchronous FADE_TO_BYPASS
+    // crossfade), and an immediate identical EFFECT_CMD_SET_CONFIG causes DlbBufferProvider
+    // to free/reallocate buffers concurrently or redundantly.
+    {
+        const bool isDap =
+                memcmp(&mDescriptor.uuid, &DapPoseForwarder::kDapUuid, sizeof(effect_uuid_t)) == 0;
+        const auto sameBufferConfig = [](const buffer_config_t& a, const buffer_config_t& b) {
+            return a.samplingRate == b.samplingRate
+                    && a.channels == b.channels
+                    && a.format == b.format
+                    && a.accessMode == b.accessMode
+                    && a.buffer.frameCount == b.buffer.frameCount;
+        };
+        if (isDap && mHasConfiguredConfig) {
+            effect_config_t candidate = mConfig;
+            if (!mSupportsFloat) {
+                candidate.inputCfg.format = AUDIO_FORMAT_PCM_16_BIT;
+                candidate.outputCfg.format = AUDIO_FORMAT_PCM_16_BIT;
+            }
+            if (sameBufferConfig(candidate.inputCfg, mLastConfiguredConfig.inputCfg)
+                    && sameBufferConfig(candidate.outputCfg, mLastConfiguredConfig.outputCfg)) {
+                mConfig.inputCfg.format = candidate.inputCfg.format;
+                mConfig.outputCfg.format = candidate.outputCfg.format;
+                status = NO_ERROR;
+                goto configured;
+            }
+        }
+    }
+
     status_t cmdStatus;
     size = sizeof(int);
     status = mEffectInterface->command(EFFECT_CMD_SET_CONFIG,
@@ -979,6 +1009,12 @@ status_t EffectModule::configure_l()
         }
     }
 
+    if (status == NO_ERROR) {
+        mHasConfiguredConfig = true;
+        mLastConfiguredConfig = mConfig;
+    }
+
+configured:
     if (status == NO_ERROR) {
         // Establish Buffer strategy
         setInBuffer(mInBuffer);
@@ -1144,6 +1180,7 @@ status_t EffectModule::stop_ll()
 // must be called with EffectChain::mutex() held
 void EffectModule::release_l(const std::string& from)
 {
+    mHasConfiguredConfig = false;
     if (mEffectInterface != 0) {
         removeEffectFromHal_l();
         // release effect engine

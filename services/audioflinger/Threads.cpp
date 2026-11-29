@@ -24,6 +24,7 @@
 #include "Threads.h"
 
 #include "Client.h"
+#include "DapPoseForwarder.h"
 #include "IAfEffect.h"
 #include "MelReporter.h"
 #include "ResamplerBufferProvider.h"
@@ -1544,6 +1545,11 @@ status_t ThreadBase::checkEffectCompatibility_l(
         // Post processing effects (AUDIO_SESSION_OUTPUT_STAGE or AUDIO_SESSION_DEVICE)
         // are supported and added after the spatializer.
         if (sessionId == AUDIO_SESSION_OUTPUT_MIX) {
+            if (memcmp(&desc->uuid, &DapPoseForwarder::kDapUuid, sizeof(effect_uuid_t)) == 0) {
+                ALOGW("%s: rejecting Dolby DAP %s on spatializer thread %s",
+                      __func__, desc->name, mThreadName);
+                return BAD_VALUE;
+            }
             ALOGD("%s: global effect %s on spatializer thread %s", __func__, desc->name,
                   mThreadName);
         } else if (sessionId == AUDIO_SESSION_OUTPUT_STAGE) {

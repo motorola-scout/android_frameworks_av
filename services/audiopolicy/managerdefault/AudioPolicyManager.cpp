@@ -4214,11 +4214,15 @@ audio_io_handle_t AudioPolicyManager::selectOutputForMusicEffects()
     audio_io_handle_t output = AUDIO_IO_HANDLE_NONE;
     bool activeOnly = true;
 
+    const bool keepDapOffSpatializer =
+            property_get_bool("ro.vendor.audio.dolby_dap_headtracking", false);
+
     while (output == AUDIO_IO_HANDLE_NONE) {
         audio_io_handle_t outputOffloaded = AUDIO_IO_HANDLE_NONE;
         audio_io_handle_t outputSpatializer = AUDIO_IO_HANDLE_NONE;
         audio_io_handle_t outputDeepBuffer = AUDIO_IO_HANDLE_NONE;
         audio_io_handle_t outputPrimary = AUDIO_IO_HANDLE_NONE;
+        audio_io_handle_t outputNonSpatializer = AUDIO_IO_HANDLE_NONE;
 
         for (audio_io_handle_t outputLoop : outputs) {
             sp<SwAudioOutputDescriptor> desc = mOutputs.valueFor(outputLoop);
@@ -4231,9 +4235,12 @@ audio_io_handle_t AudioPolicyManager::selectOutputForMusicEffects()
                 outputOffloaded = outputLoop;
             }
             if ((desc->mFlags & AUDIO_OUTPUT_FLAG_SPATIALIZER) != 0) {
-                if (SpatializerHelper::isStereoSpatializationFeatureEnabled(devices.types())) {
+                if (!keepDapOffSpatializer &&
+                        SpatializerHelper::isStereoSpatializationFeatureEnabled(devices.types())) {
                     outputSpatializer = outputLoop;
                 }
+            } else if (outputNonSpatializer == AUDIO_IO_HANDLE_NONE) {
+                outputNonSpatializer = outputLoop;
             }
             if ((desc->mFlags & AUDIO_OUTPUT_FLAG_DEEP_BUFFER) != 0) {
                 outputDeepBuffer = outputLoop;
@@ -4250,6 +4257,8 @@ audio_io_handle_t AudioPolicyManager::selectOutputForMusicEffects()
             output = outputDeepBuffer;
         } else if (outputPrimary != AUDIO_IO_HANDLE_NONE) {
             output = outputPrimary;
+        } else if (keepDapOffSpatializer && outputNonSpatializer != AUDIO_IO_HANDLE_NONE) {
+            output = outputNonSpatializer;
         } else {
             output = *outputs.begin();
         }
