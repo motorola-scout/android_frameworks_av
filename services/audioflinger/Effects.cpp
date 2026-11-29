@@ -22,6 +22,7 @@
 #include "Effects.h"
 
 #include "Client.h"
+#include "DapPoseForwarder.h"
 #include "EffectConfiguration.h"
 
 #include <afutils/FallibleLockGuard.h>
@@ -1245,6 +1246,18 @@ status_t EffectModule::command(int32_t cmdCode,
         android_errorWriteLog(0x534e4554, "30204301");
         return -EINVAL;
     }
+    int32_t parameter = -1;
+    if (cmdCode == EFFECT_CMD_SET_PARAM && param->psize == sizeof(parameter)
+            && DapPoseForwarder::enabled()) {
+        memcpy(&parameter, param->data, sizeof(parameter));
+        // Scout's bundled capability effect uses the pose as test gain. DAP owns pose rendering.
+        constexpr effect_uuid_t kDiagnosticSpatializer = {
+                0x58151b10, 0x6ae5, 0x11ed, 0xa1eb, {0x02, 0x42, 0xac, 0x12, 0x00, 0x02}};
+        if (parameter == SPATIALIZER_PARAM_HEAD_TO_STAGE && isEffect(kDiagnosticSpatializer)) {
+            reply->assign(std::min(static_cast<size_t>(maxReplySize), sizeof(int32_t)), 0);
+            return OK;
+        }
+    }
     uint32_t replySize = maxReplySize;
     reply->resize(replySize);
     status_t status = mEffectInterface->command(cmdCode,
@@ -1253,6 +1266,17 @@ status_t EffectModule::command(int32_t cmdCode,
                                                 &replySize,
                                                 reply->data());
     reply->resize(status == NO_ERROR ? replySize : 0);
+    if (parameter == DapPoseForwarder::kMode && param->vsize == sizeof(int32_t)
+            && isEffect(DapPoseForwarder::kDapUuid) && status == OK
+            && replySize == sizeof(int32_t)) {
+        int32_t result;
+        memcpy(&result, reply->data(), sizeof(result));
+        if (result == OK) {
+            int32_t mode;
+            memcpy(&mode, param->data + sizeof(parameter), sizeof(mode));
+            mDapHeadTrackingRequested = mode == 1;
+        }
+    }
     if (cmdCode != EFFECT_CMD_GET_PARAM && status == NO_ERROR) {
         for (size_t i = 1; i < mHandles.size(); i++) {
             IAfEffectHandle *h = mHandles[i];
@@ -1262,6 +1286,43 @@ status_t EffectModule::command(int32_t cmdCode,
         }
     }
     return status;
+}
+
+bool EffectModule::dapHeadTrackingRequested() const {
+    audio_utils::lock_guard lock(mutex());
+    return mDapHeadTrackingRequested && isEnabled() && !mSuspended;
+}
+
+status_t EffectModule::sendDapHeadTrackingParameter(const sp<EffectCallbackInterface>& owner,
+        int32_t parameter, const void* value, uint32_t size) {
+    audio_utils::lock_guard lock(mutex());
+    const int32_t zero = 0;
+    const bool stopping = parameter == DapPoseForwarder::kEnable && size == sizeof(zero)
+            && memcmp(value, &zero, sizeof(zero)) == 0;
+    if (mState == DESTROYED || !mEffectInterface) return NO_INIT;
+    if (!stopping && (getCallback() != owner || !isEnabled()
+            || !mDapHeadTrackingRequested || mSuspended)) {
+        return INVALID_OPERATION;
+    }
+
+    // The parameter ID is already four-byte aligned. Use the HAL directly to avoid relaying
+    // every sensor update to effect clients and preserve the DaxService control handle.
+    struct {
+        int32_t status;
+        uint32_t psize;
+        uint32_t vsize;
+        int32_t id;
+        uint8_t data[3 * sizeof(float)];
+    } command{0, sizeof(parameter), size, parameter, {}};
+    static_assert(offsetof(decltype(command), id) == sizeof(effect_param_t));
+    if (size > sizeof(command.data)) return BAD_VALUE;
+    memcpy(command.data, value, size);
+    int32_t result = NO_INIT;
+    uint32_t replySize = sizeof(result);
+    const status_t status = mEffectInterface->command(EFFECT_CMD_SET_PARAM,
+            offsetof(decltype(command), data) + size, &command, &replySize, &result);
+    if (status != OK) return status;
+    return replySize == sizeof(result) ? result : BAD_VALUE;
 }
 
 bool EffectModule::isProcessEnabled() const

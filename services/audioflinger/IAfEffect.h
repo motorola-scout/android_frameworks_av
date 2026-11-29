@@ -152,6 +152,10 @@ class IAfEffectModule : public virtual IAfEffectBase {
     friend class EffectChain;
 
 public:
+    virtual bool dapHeadTrackingRequested() const { return false; }
+    virtual status_t sendDapHeadTrackingParameter(const sp<EffectCallbackInterface>&,
+            int32_t, const void*, uint32_t) EXCLUDES_EffectBase_Mutex { return INVALID_OPERATION; }
+
     static sp<IAfEffectModule> create(
             const sp<EffectCallbackInterface>& callback,
             effect_descriptor_t *desc,

@@ -359,6 +359,11 @@ void AudioFlinger::onFirstRef()
     mMelReporter = sp<MelReporter>::make(sp<IAfMelReporterCallback>::fromExisting(this),
                                          mPatchPanel);
 
+    if (DapPoseForwarder::enabled()) {
+        mDapPoseForwarder = std::make_unique<DapPoseForwarder>(
+                [this] { return findDapPoseTarget(); });
+    }
+
     ALOGD("%s: TimerQueue %s", __func__, mTimerQueue->ready() ? "ready" : "uninitialized");
 }
 
@@ -482,8 +487,45 @@ std::optional<media::AudioVibratorInfo> AudioFlinger::getDefaultVibratorInfo_l()
     return mAudioVibratorInfos.front();
 }
 
+std::optional<DapPoseForwarder::Target> AudioFlinger::findDapPoseTarget() {
+    std::optional<DapPoseForwarder::Target> target;
+    audio_utils::lock_guard afLock(mutex());
+    for (const auto& [output, thread] : mPlaybackThreads) {
+        if (thread->type() != IAfThreadBase::MIXER && thread->type() != IAfThreadBase::SPATIALIZER) {
+            continue;
+        }
+
+        audio_utils::lock_guard threadLock(thread->mutex());
+        if (thread->inStandby() || thread->isSuspended()) continue;
+        const auto& devices = thread->outDeviceTypeAddrs();
+        if (devices.size() != 1 || !audio_is_a2dp_out_device(devices.front().mType)
+                || devices.front().getAddress()[0] == '\0') {
+            continue;
+        }
+        const auto chain = thread->getEffectChain_l(AUDIO_SESSION_OUTPUT_MIX);
+        if (!chain) continue;
+        const auto effect = chain->getEffectFromUuid_l(&DapPoseForwarder::kDapUuid);
+        if (!effect || !effect->dapHeadTrackingRequested()) continue;
+        bool active = false;
+        for (const auto& base : thread->getTracks_l()) {
+            const auto track = base->asIAfTrack();
+            if (track && !track->isInvalid() && thread->isTrackActive_l(track)) {
+                active = true;
+                break;
+            }
+        }
+        if (!active) continue;
+        // A shared DAP controller cannot unambiguously follow two independently routed mixers.
+        if (target) return std::nullopt;
+        target = DapPoseForwarder::Target{
+                output, std::string(devices.front().getAddress()), effect, effect->getCallback()};
+    }
+    return target;
+}
+
 AudioFlinger::~AudioFlinger()
 {
+    mDapPoseForwarder.reset();
     while (!mRecordThreads.empty()) {
         // closeInput_nonvirtual() will remove specified entry from mRecordThreads
         closeInput_nonvirtual(mRecordThreads.begin()->first);
@@ -980,6 +1022,7 @@ status_t AudioFlinger::dump(int fd, const Vector<String16>& args)
         mPatchPanel->dump(fd);
         mDeviceEffectManager->dump(fd);
         writeStr(fd, mMelReporter->dump());
+        if (mDapPoseForwarder) writeStr(fd, mDapPoseForwarder->dump());
 
         dprintf(fd, "\n ## BEGIN power dump\n");
         char value[PROPERTY_VALUE_MAX];

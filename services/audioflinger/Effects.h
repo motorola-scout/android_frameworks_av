@@ -232,6 +232,9 @@ public:
     void release_l(const std::string& from = "") final REQUIRES(audio_utils::EffectChain_Mutex);
 
     sp<IAfEffectModule> asEffectModule() final { return this; }
+    bool dapHeadTrackingRequested() const final EXCLUDES_EffectBase_Mutex;
+    status_t sendDapHeadTrackingParameter(const sp<EffectCallbackInterface>& owner,
+            int32_t parameter, const void* value, uint32_t size) final EXCLUDES_EffectBase_Mutex;
 
     bool isHapticGenerator() const final;
     bool isSpatializer() const final;
@@ -255,6 +258,8 @@ protected:
     sp<EffectHalInterface> mEffectInterface; // Effect module HAL
 
 private:
+
+    bool mDapHeadTrackingRequested GUARDED_BY(mutex()) = false;
 
     // Maximum time allocated to effect engines to complete the turn off sequence
     static const uint32_t MAX_DISABLE_TIME_MS = 10000;

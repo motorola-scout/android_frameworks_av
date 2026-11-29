@@ -19,6 +19,7 @@
 
 // Classes and interfaces directly used.
 #include "Client.h"
+#include "DapPoseForwarder.h"
 #include "DeviceEffectManager.h"
 #include "EffectConfiguration.h"
 #include "IAfEffect.h"
@@ -486,6 +487,9 @@ public:
 private:
                             AudioFlinger() ANDROID_API;
     ~AudioFlinger() override;
+
+    std::optional<DapPoseForwarder::Target> findDapPoseTarget() EXCLUDES_AudioFlinger_Mutex;
+    std::unique_ptr<DapPoseForwarder> mDapPoseForwarder;
 
     // call in any IAudioFlinger method that accesses mPrimaryHardwareDev
     status_t initCheck() const { return mPrimaryHardwareDev == NULL ?

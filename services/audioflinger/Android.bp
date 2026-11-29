@@ -197,9 +197,17 @@ cc_library {
         "libaudioflinger_dependencies",
     ],
 
+    shared_libs: [
+        "libbase",
+        "libheadtracking",
+        "libheadtracking-binding",
+        "libsensor",
+    ],
+
     srcs: [
         "AudioFlinger.cpp",
         "Client.cpp",
+        "DapPoseForwarder.cpp",
         "DeviceEffectManager.cpp",
         "Effects.cpp",
         "MelReporter.cpp",
@@ -252,6 +260,8 @@ cc_library {
         "-Wall",
         "-Werror",
         "-fvisibility=hidden",
+        // Eigen (pulled in through libheadtracking for DapPoseForwarder) trips this warning.
+        "-Wno-used-but-marked-unused",
     ],
     sanitize: {
         integer_overflow: true,
