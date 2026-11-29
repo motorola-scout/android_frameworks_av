@@ -732,6 +732,7 @@ private:
     std::atomic<uint_fast32_t> mNextUniqueIds[AUDIO_UNIQUE_ID_USE_MAX];  // ctor init
 
     std::atomic<audio_mode_t> mMode = AUDIO_MODE_INVALID;
+    bool mA2dpSuspended GUARDED_BY(mutex()) = false;
     std::atomic<bool> mBtNrecIsOff = false;
 
     std::vector<AudioSessionRef*> mAudioSessionRefs GUARDED_BY(mutex());

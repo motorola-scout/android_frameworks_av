@@ -1879,6 +1879,9 @@ status_t AudioFlinger::setParameters(audio_io_handle_t ioHandle, const String8& 
         // disable AEC and NS if the device is a BT SCO headset supporting those pre processings
         AudioParameter param = AudioParameter(filteredKeyValuePairs);
         String8 value;
+        if (param.get(String8("A2dpSuspended"), value) == NO_ERROR) {
+            mA2dpSuspended = value == "true";
+        }
         if (param.get(String8(AudioParameter::keyBtNrec), value) == NO_ERROR) {
             bool btNrecIsOff = (value == AudioParameter::valueOff);
             if (mBtNrecIsOff.exchange(btNrecIsOff) != btNrecIsOff) {
@@ -3252,6 +3255,7 @@ status_t AudioFlinger::closeOutput_nonvirtual(audio_io_handle_t output)
     // it is not destroyed while exit() is executed
     sp<IAfPlaybackThread> playbackThread;
     sp<IAfMmapThread> mmapThread;
+    AudioHwDevice* bluetoothHandoffDevice = nullptr;
     {
         audio_utils::lock_guard _l(mutex());
         playbackThread = checkPlaybackThread_l(output);
@@ -3271,6 +3275,14 @@ status_t AudioFlinger::closeOutput_nonvirtual(audio_io_handle_t output)
 
 
             mPlaybackThreads.erase(output);
+            if (playbackThread->type() == IAfThreadBase::SPATIALIZER
+                    && property_get_bool("ro.vendor.audio.scout_a2dp_spatializer_handoff", false)) {
+                const auto* stream = playbackThread->getOutput();
+                if (stream != nullptr && std::string_view(stream->audioHwDev->moduleName())
+                        == AUDIO_HARDWARE_MODULE_ID_BLUETOOTH) {
+                    bluetoothHandoffDevice = stream->audioHwDev;
+                }
+            }
             // Save AUDIO_SESSION_OUTPUT_MIX effect to orphan chains
             // Output Mix Effect session is used to manage Music Effect by AudioPolicy Manager.
             // It exists across all playback threads.
@@ -3327,6 +3339,31 @@ status_t AudioFlinger::closeOutput_nonvirtual(audio_io_handle_t output)
         playbackThread->exit();
         if (!playbackThread->isDuplicating()) {
             closeOutputFinish(playbackThread);
+        }
+        if (bluetoothHandoffDevice != nullptr) {
+            audio_utils::lock_guard _l(mutex());
+            if (!mA2dpSuspended) {
+                for (const auto& [_, thread] : mPlaybackThreads) {
+                    if (thread->type() != IAfThreadBase::MIXER) continue;
+                    sp<StreamOutHalInterface> fallbackStream;
+                    {
+                        audio_utils::lock_guard lock(thread->mutex());
+                        const auto* stream = thread->getOutput_l();
+                        const auto& devices = thread->outDeviceTypeAddrs();
+                        if (stream != nullptr && stream->audioHwDev == bluetoothHandoffDevice
+                                && devices.size() == 1
+                                && audio_is_a2dp_out_device(devices.front().mType)) {
+                            fallbackStream = stream->stream;
+                        }
+                    }
+                    if (fallbackStream == nullptr) continue;
+                    // Closing the spatializer stream disables the shared vendor A2DP
+                    // session. Re-arm the remaining mixer unless A2DP was suspended.
+                    const status_t status = fallbackStream->setParameters(
+                            String8("A2dpSuspended=false"));
+                    ALOGI("%s: Scout A2DP handoff reset returned %d", __func__, status);
+                }
+            }
         }
     } else if (mmapThread != 0) {
         ALOGD("mmapThread exit()");
