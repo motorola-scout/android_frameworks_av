@@ -7158,6 +7158,28 @@ status_t AudioPolicyManager::releaseSpatializerOutput(audio_io_handle_t output) 
     }
 
     if (!isOutputOnlyAvailableRouteToSomeDevice(mSpatializerOutput)) {
+        if (property_get_bool("ro.vendor.audio.scout_a2dp_spatializer_handoff", false)) {
+            const auto& devices = mSpatializerOutput->devices();
+            if (devices.size() == 1 && audio_is_a2dp_out_device(devices[0]->type())
+                    && mAvailableOutputDevices.contains(devices[0])) {
+                for (size_t i = 0; i < mOutputs.size(); ++i) {
+                    const auto& candidate = mOutputs.valueAt(i);
+                    if (!candidate->isDuplicated() && candidate->mFlags == AUDIO_OUTPUT_FLAG_NONE
+                            && candidate->getModuleHandle() == mSpatializerOutput->getModuleHandle()
+                            && candidate->devices() == devices) {
+                        // Closing the spatializer stream while the stereo A2DP mixer is still
+                        // alive tears down the shared MediaTek HAL A2DP session, and reopening
+                        // the mixer drops audio for several seconds. Keep the idle spatializer
+                        // output open in standby until A2DP disconnects or the output is reused.
+                        ALOGV("%s keeping spatializer output %d open for Scout A2DP %d",
+                              __func__, mSpatializerOutput->mIoHandle, candidate->mIoHandle);
+                        checkVirtualizerClientRoutes();
+                        return NO_ERROR;
+                    }
+                }
+            }
+        }
+
         ALOGV("%s closing spatializer output %d", __func__, mSpatializerOutput->mIoHandle);
         closeOutput(mSpatializerOutput->mIoHandle);
         //from now on mSpatializerOutput is null
