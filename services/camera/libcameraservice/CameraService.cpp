@@ -99,6 +99,40 @@ namespace {
     const char* kVirtualDeviceFrontCameraId = "1";
     const char* kUnknownPackageName = "<unknown>";
 
+    bool isMotorolaCameraDevice() {
+        char manufacturer[PROPERTY_VALUE_MAX];
+        property_get("ro.product.manufacturer", manufacturer, "");
+        return !strcmp(manufacturer, "motorola") || !strcmp(manufacturer, "Motorola");
+    }
+
+    void setMotoCameraClientProperties(const std::string& packageName,
+                                       const std::string& attributionTag) {
+        if (!isMotorolaCameraDevice()) return;
+
+        property_set("camera.mot.apps.value", packageName.c_str());
+        property_set("camera.mot.apps.activity.value",
+                     attributionTag.empty() ? "empty" : attributionTag.c_str());
+        const char* ctsValue = "0";
+        if (packageName == "android.camera.cts") {
+            ctsValue = "1";
+        } else if (packageName == "com.android.cts.verifier") {
+            ctsValue = "1.1";
+        } else if (packageName.empty()) {
+            ctsValue = "1.2";
+        } else if (packageName == "android.media.misc.cts") {
+            ctsValue = "1.3";
+        }
+        property_set("camera.mot.is.coming.cts", ctsValue);
+    }
+
+    void clearMotoCameraClientProperties() {
+        if (!isMotorolaCameraDevice()) return;
+
+        property_set("camera.mot.apps.value", "");
+        property_set("camera.mot.apps.activity.value", "empty");
+        property_set("camera.mot.is.coming.cts", "0");
+    }
+
     android::PermissionChecker::PermissionResult appOpModeToPermissionResult(int32_t res) {
         switch (res) {
             case android::AppOpsManager::MODE_ERRORED:
@@ -2836,6 +2870,8 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const std::str
         } else {
             // Otherwise, add client to active clients list
             finishConnectLocked(client, partial, oomScoreOffset, systemNativeClient);
+            setMotoCameraClientProperties(clientAttribution.packageName.value_or(""),
+                    clientAttribution.attributionTag.value_or(""));
         }
 
         client->setImageDumpMask(mImageDumpMask);
@@ -3977,6 +4013,8 @@ void CameraService::doUserSwitch(const std::vector<int32_t>& newUserIds) {
     logUserSwitch(mAllowedUsers, newAllowedUsers);
 
     mAllowedUsers = std::move(newAllowedUsers);
+
+    clearMotoCameraClientProperties();
 
     // Current user has switched, evict all current clients.
     std::vector<sp<BasicClient>> evicted;
