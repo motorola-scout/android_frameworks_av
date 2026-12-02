@@ -9849,6 +9849,19 @@ sp<SwAudioOutputDescriptor> AudioPolicyManager::openOutputWithProfileAndDevice(
         audio_config_t config = AUDIO_CONFIG_INITIALIZER;
         profile->pickAudioProfile(
                 config.sample_rate, config.channel_mask, config.format);
+        // A shared USB mixer should start at the normal media rate when the
+        // device supports it. Explicit preferred mixer configs pass halConfig
+        // and retain the app's selected sample rate, format and channel mask.
+        constexpr uint32_t kUsbMixerRate = 48000;
+        if (audio_is_usb_out_device(deviceType) && flags == AUDIO_OUTPUT_FLAG_NONE
+                && std::any_of(profile->getAudioProfiles().begin(),
+                        profile->getAudioProfiles().end(), [&](const sp<AudioProfile>& candidate) {
+                    return candidate->isValid() && candidate->getFormat() == config.format
+                            && candidate->getChannels().count(config.channel_mask) != 0
+                            && candidate->getSampleRates().count(kUsbMixerRate) != 0;
+                })) {
+            config.sample_rate = kUsbMixerRate;
+        }
         config.offload_info.sample_rate = config.sample_rate;
         config.offload_info.channel_mask = config.channel_mask;
         config.offload_info.format = config.format;
