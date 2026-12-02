@@ -170,6 +170,17 @@ status_t AudioMixer::Track::prepareForDownmix()
                     && isAudioChannelPositionMask(mMixerChannelMask))) {
         return NO_ERROR;
     }
+    // A positional upmix copies each input channel to its matching speaker
+    // and supplies silence for empty positions. The downmix effect takes stereo
+    // output and rejects the multichannel mixer config used by the spatializer.
+    if (isAudioChannelPositionMask(channelMask)
+            && isAudioChannelPositionMask(mMixerChannelMask)
+            && (channelMask & mMixerChannelMask) == channelMask) {
+        mDownmixerBufferProvider.reset(new RemixBufferProvider(channelMask,
+                mMixerChannelMask, mMixerInFormat, kCopyBufferFrameCount));
+        reconfigureBufferProviders();
+        return NO_ERROR;
+    }
     // DownmixerBufferProvider is only used for position masks.
     if (audio_channel_mask_get_representation(channelMask)
                 == AUDIO_CHANNEL_REPRESENTATION_POSITION
