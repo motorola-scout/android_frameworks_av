@@ -216,6 +216,12 @@ private:
     sp<AMessage> mMetrics;
     std::unique_ptr<CCodecResources> mCodecResources;
 
+    // Dolby decoders follow the profile selected in the Dolby app (published by AudioFlinger).
+    // Only touched on the CCodec looper.
+    bool mDolbyDecoder = false;
+    int32_t mDolbyProfile = -1;
+    void updateDolbyDecoderProfile(bool configuring, const sp<AMessage> &sdkParams);
+
     friend class CCodecCallbackImpl;
 
     DISALLOW_EVIL_CONSTRUCTORS(CCodec);
