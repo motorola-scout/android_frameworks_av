@@ -28,6 +28,7 @@
 #include <afutils/FallibleLockGuard.h>
 #include <audio_utils/channels.h>
 #include <audio_utils/primitives.h>
+#include <cutils/properties.h>
 #include <media/AudioCommonTypes.h>
 #include <media/AudioContainers.h>
 #include <media/AudioDeviceTypeAddr.h>
@@ -1312,6 +1313,23 @@ status_t EffectModule::command(int32_t cmdCode,
             int32_t mode;
             memcpy(&mode, param->data + sizeof(parameter), sizeof(mode));
             mDapHeadTrackingRequested = mode == 1;
+        }
+    }
+    // DAX selects its profile on the global DAP. Dolby decoders take the same profile only through
+    // a Codec2 parameter, so publish the accepted DAX profile for CCodec to forward.
+    // DAX DolbyAudioEffect.setIntParam(): key 5, value {param id, count 1, value}.
+    if (cmdCode == EFFECT_CMD_SET_PARAM && status == OK && replySize == sizeof(int32_t)
+            && param->psize == sizeof(int32_t) && param->vsize == 3 * sizeof(int32_t)
+            && isEffect(DapPoseForwarder::kDapUuid)) {
+        constexpr int32_t kDaxSetIntParam = 5;
+        constexpr int32_t kDapParamProfile = 0x0A000000;
+        int32_t key, result, value[3];
+        memcpy(&key, param->data, sizeof(key));
+        memcpy(&result, reply->data(), sizeof(result));
+        memcpy(value, param->data + sizeof(key), sizeof(value));
+        if (key == kDaxSetIntParam && result == OK && value[0] == kDapParamProfile
+                && value[1] == 1) {
+            property_set("sys.audio.dolby.dax_profile", std::to_string(value[2]).c_str());
         }
     }
     if (cmdCode != EFFECT_CMD_GET_PARAM && status == NO_ERROR) {
