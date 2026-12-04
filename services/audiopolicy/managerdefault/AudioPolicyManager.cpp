@@ -1316,7 +1316,9 @@ sp<IOProfile> AudioPolicyManager::getSpatializerOutputProfile(
 {
     for (const auto& hwModule : mHwModules) {
         for (const auto& curProfile : hwModule->getOutputProfiles()) {
-            if (curProfile->getFlags() != AUDIO_OUTPUT_FLAG_SPATIALIZER) {
+            // Also accept spatializer outputs with extra flags: Scout's USB DAC spatializer on
+            // the MediaTek primary HAL is SPATIALIZER|DEEP_BUFFER.
+            if ((curProfile->getFlags() & AUDIO_OUTPUT_FLAG_SPATIALIZER) == 0) {
                 continue;
             }
             if (!devices.empty()) {
